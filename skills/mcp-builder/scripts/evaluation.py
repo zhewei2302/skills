@@ -86,6 +86,13 @@ def extract_xml_content(text: str, tag: str) -> str | None:
     return matches[-1].strip() if matches else None
 
 
+def format_tool_result(result: Any) -> str:
+    """Serialize a tool result, including the pydantic content blocks MCP returns."""
+    if isinstance(result, (dict, list)):
+        return json.dumps(result, default=lambda block: block.model_dump(mode="json", exclude_none=True))
+    return str(result)
+
+
 async def agent_loop(
     client: Anthropic,
     model: str,
@@ -122,7 +129,7 @@ async def agent_loop(
             tool_start_ts = time.time()
             try:
                 tool_result = await connection.call_tool(tool_name, tool_input)
-                tool_response = json.dumps(tool_result) if isinstance(tool_result, (dict, list)) else str(tool_result)
+                tool_response = format_tool_result(tool_result)
             except Exception as e:
                 tool_response = f"Error executing tool {tool_name}: {str(e)}\n"
                 tool_response += traceback.format_exc()
@@ -151,10 +158,9 @@ async def agent_loop(
         )
         messages.append({"role": "assistant", "content": response.content})
 
-    response_text = next(
-        (block.text for block in response.content if hasattr(block, "text")),
-        None,
-    )
+    # Text can be split across several blocks, and is empty when the model refuses or
+    # spends the whole limit on thinking. That task then scores 0 and the run continues.
+    response_text = "".join(block.text for block in response.content if block.type == "text")
     return response_text, tool_metrics
 
 
@@ -322,7 +328,7 @@ Examples:
   python evaluation.py -t sse -u https://example.com/mcp -H "Authorization: Bearer token" eval.xml
 
   # Evaluate an HTTP MCP server with custom model
-  python evaluation.py -t http -u https://example.com/mcp -m claude-3-5-sonnet-20241022 eval.xml
+  python evaluation.py -t http -u https://example.com/mcp -m claude-haiku-5-5 eval.xml
         """,
     )
 
